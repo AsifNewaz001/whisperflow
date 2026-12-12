@@ -1,0 +1,174 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>WhisperFlow system architecture</title>
+<style>
+@page { size: A4 landscape; margin: 9mm; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif; color: #111827; font-size: 8.6px; line-height: 1.32; margin: 0; }
+h1 { font-size: 17px; margin: 0 0 2px; }
+h2 { font-size: 11.5px; margin: 8px 0 4px; }
+.sub { color: #4b5563; font-size: 9px; margin: 0 0 6px; }
+.page { page-break-after: always; }
+.page:last-child { page-break-after: auto; }
+.cols { display: grid; grid-template-columns: 1.15fr 0.9fr 1.1fr 1fr; gap: 14px; }
+.col { border: 1.5px solid #9ca3af; border-radius: 8px; padding: 6px 7px 7px; background: #f9fafb; }
+.col h3 { margin: 0 0 1px; font-size: 10.5px; }
+.col .cap { color: #4b5563; font-size: 8px; margin-bottom: 5px; }
+.box { border: 1px solid #6b7280; border-radius: 6px; background: #fff; padding: 4px 6px; margin-bottom: 5px; position: relative; }
+.box b { font-size: 9px; }
+.box ul { margin: 2px 0 0 12px; padding: 0; }
+.n { display: inline-block; min-width: 13px; height: 13px; line-height: 13px; text-align: center; border-radius: 7px; background: #4f46e5; color: #fff; font-size: 8px; font-weight: 700; margin-right: 3px; }
+.c1 { border-color: #4f46e5; } .c2 { border-color: #0891b2; } .c3 { border-color: #7c3aed; } .c4 { border-color: #059669; }
+.later { border-style: dashed; background: #fffbeb; }
+.content { border-left: 4px solid #dc2626; }
+.meta { border-left: 4px solid #059669; }
+.flow { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin-top: 8px; }
+.flow div { border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 6px; padding: 4px 5px; position: relative; }
+.flow div:not(:last-child)::after { content: "\2192"; position: absolute; right: -8px; top: 35%; color: #4f46e5; font-size: 11px; font-weight: 700; }
+.legend { display: flex; gap: 16px; margin-top: 6px; font-size: 8px; color: #374151; }
+.sw { display: inline-block; width: 12px; height: 8px; vertical-align: middle; margin-right: 4px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #d1d5db; padding: 3px 5px; vertical-align: top; text-align: left; }
+th { background: #111827; color: #fff; font-weight: 600; font-size: 8px; }
+.num { text-align: right; white-space: nowrap; }
+.bar { display: flex; height: 30px; border-radius: 6px; overflow: hidden; border: 1px solid #9ca3af; margin: 4px 0 2px; }
+.bar div { padding: 3px 5px; font-size: 8px; color: #111827; border-right: 1px solid #fff; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.small { font-size: 7.8px; color: #4b5563; }
+</style></head><body>
+
+<div class="page">
+<h1>WhisperFlow: system architecture</h1>
+<p class="sub">Hold a key, speak, and polished text appears at the cursor in under 700 ms at p95. Numbers in purple circles are the request path shown at the bottom. Dashed boxes are after the first launch.</p>
+
+<div class="cols">
+  <div class="col c1">
+    <h3>1. Client: macOS app (Windows on the same core)</h3>
+    <div class="cap">Tauri 2 shell, Rust core, Swift plug-ins for OS work. Idle memory under 150 MB.</div>
+    <div class="box"><b><span class="n">1</span>Hotkey and indicator</b><ul><li>Hold Fn: dictate. Fn+Space: hands-free. Fn+Ctrl: command. Fn+Shift: quick capture</li><li>Floating indicator that never takes focus</li></ul></div>
+    <div class="box"><b><span class="n">2</span>Audio capture</b><ul><li>16 kHz mono, starts within 50 ms of key press, short pre-roll so the first word is kept</li><li>On-device voice detection trims silence and reports "no speech"</li><li>Opus frames, 20 ms</li></ul></div>
+    <div class="box"><b><span class="n">3</span>Context reader</b><ul><li>App in front (bundle id) picks the formatting profile</li><li>Limited text around the cursor through the Accessibility API, for names and capitalisation. Off switch per app</li><li>Never reads password fields or listed apps. Never screenshots</li></ul></div>
+    <div class="box"><b><span class="n">8</span>Inserter</b><ul><li>Save clipboard, paste, restore clipboard. Direct Accessibility insert where it is reliable</li><li>Keyboard-layout aware. Per-app method table</li><li>Re-insert last dictation by shortcut</li></ul></div>
+    <div class="box"><b><span class="n">9</span>Edit watcher (on device)</b><ul><li>Did the user change the text after it landed? Sends only yes or no and edit size</li><li>Suggests dictionary entries from corrections</li></ul></div>
+    <div class="box"><b>Local store</b><ul><li>SQLite: history, dictionary copy, settings. Session token in Keychain</li></ul></div>
+    <div class="box"><b>Web app (Next.js)</b><ul><li>History, dictionary, snippets, team, billing, try-it page</li></ul></div>
+  </div>
+
+  <div class="col c2">
+    <h3>2. Edge and accounts</h3>
+    <div class="cap">Two regions at launch, nearest to the user.</div>
+    <div class="box"><b>Sign-in</b><ul><li>Managed identity provider: Google, GitHub, email link</li><li>Short-lived signed token carrying user, team, plan and data policy</li></ul></div>
+    <div class="box"><b><span class="n">4</span>Realtime gateway</b><ul><li>One WebSocket kept warm between dictations</li><li>Receives audio while the user is still speaking</li><li>Buffers and resumes on a network blip</li></ul></div>
+    <div class="box"><b>Entitlements and allowance</b><ul><li>Plan and weekly word count checked when a dictation starts</li><li>A dictation that starts under the cap always completes</li></ul></div>
+    <div class="box"><b>Data policy check</b><ul><li>Reads the user's and team's choices once per session</li><li>No-retention mode: content is processed in memory and never written by us; vendors are called under zero-retention terms</li></ul></div>
+    <div class="box"><b>API</b><ul><li>Dictionary, snippets, history sync, teams, billing webhooks</li></ul></div>
+    <div class="box"><b>Feature flags</b><ul><li>Kill switch per mode and per vendor</li></ul></div>
+  </div>
+
+  <div class="col c3">
+    <h3>3. Voice and language pipeline</h3>
+    <div class="cap">Bought, not built. We own the router, the prompts and the test set.</div>
+    <div class="box"><b><span class="n">5</span>Speech recognition router</b><ul><li>Vendor A (streaming) is primary; vendor B takes over on errors or slow responses, inside the same dictation</li><li>User's dictionary terms are passed as hints</li><li>Primary vendor chosen by held-out Dictation Bench (600+ clips); 200-clip smoke subset runs on every PR</li></ul></div>
+    <div class="box"><b><span class="n">6</span>Context assembler</b><ul><li>Dictionary, snippets, style, app profile, nearby text</li><li>Loaded when the key goes down, so it is ready before speech ends</li></ul></div>
+    <div class="box"><b><span class="n">7</span>Cleanup model</b><ul><li>Small fast language model on a low-latency host</li><li>Removes fillers, resolves corrections, punctuates, formats for the app. May remove and reorder, never adds</li><li>250 ms limit. On timeout: rule-based cleanup, so text still lands</li></ul></div>
+    <div class="box"><b>Command model</b><ul><li>Larger model for Command Mode and Ask: selected text plus spoken instruction</li><li>Result goes to a preview, never straight over the user's text</li></ul></div>
+    <div class="box later"><b>Notes pipeline (bet, weeks 19 to 24)</b><ul><li>Computer audio plus microphone, no bot</li><li>Batch transcription with speakers, then summary, decisions and actions</li><li>Read-only connector for AI tools</li></ul></div>
+  </div>
+
+  <div class="col c4">
+    <h3>4. Data and third parties</h3>
+    <div class="cap">Red edge: can hold user content. Green edge: metadata only.</div>
+    <div class="box content"><b>Postgres</b><ul><li>Accounts, teams, plans, dictionary, snippets</li><li>History text only if the user turned cloud history on</li></ul></div>
+    <div class="box content"><b>Object storage</b><ul><li>Audio only if cloud storage is on. Deleted after 14 days</li></ul></div>
+    <div class="box meta"><b>Redis</b><ul><li>Weekly word counts, sessions, rate limits, vendor health</li></ul></div>
+    <div class="box meta"><b>Metrics store</b><ul><li>Stage timings, ready-to-send flag, funnel events. No text, no audio</li></ul></div>
+    <div class="box content"><b>Speech vendors (2) and model hosts</b><ul><li>Zero-retention and no-training terms with each</li></ul></div>
+    <div class="box meta"><b>Stripe</b><ul><li>Checkout, customer portal, invoices, webhooks</li></ul></div>
+    <div class="box meta"><b>Error tracking, email, status page</b></div>
+  </div>
+</div>
+
+<div class="flow">
+  <div><span class="n">1</span><b>Key down</b><br>Indicator shows. Warm socket already open.</div>
+  <div><span class="n">2</span><b>Capture</b><br>Audio with pre-roll, silence trimmed.</div>
+  <div><span class="n">3</span><b>Context</b><br>App id and nearby text, unless blocked.</div>
+  <div><span class="n">4</span><b>Stream</b><br>Frames go up while the user speaks.</div>
+  <div><span class="n">5</span><b>Recognise</b><br>Partial text builds; final text after key up.</div>
+  <div><span class="n">6</span><b>Assemble</b><br>Dictionary, snippets, style.</div>
+  <div><span class="n">7</span><b>Clean up</b><br>Model, or rules on timeout.</div>
+  <div><span class="n">8</span><b>Insert</b><br>Text at the cursor; clipboard restored.</div>
+  <div><span class="n">9</span><b>Learn</b><br>Edited or not; dictionary suggestions.</div>
+</div>
+<div class="legend">
+  <span><span class="sw" style="background:#dc2626"></span>May hold content (text or audio), governed by the user's and team's data choices</span>
+  <span><span class="sw" style="background:#059669"></span>Metadata only</span>
+  <span><span class="sw" style="background:#fffbeb;border:1px dashed #6b7280"></span>After first launch</span>
+</div>
+</div>
+
+<div class="page">
+<h1>Latency budget, failure handling, privacy and cost</h1>
+<p class="sub">Targets are ours. The 700 ms bar and the practice of managing the slowest requests come from the category leader's published engineering notes (research.md, section 3).</p>
+
+<h2>Latency budget: key release to text at the cursor, p95 = 700 ms (p99 tracked per user)</h2>
+<div class="bar">
+  <div style="width:17.1%;background:#c7d2fe"><b>120 ms</b><br>last audio + network</div>
+  <div style="width:28.6%;background:#a5b4fc"><b>200 ms</b><br>speech recognition final</div>
+  <div style="width:35.7%;background:#ddd6fe"><b>250 ms</b><br>cleanup model, up to 100 tokens</div>
+  <div style="width:11.4%;background:#a7f3d0"><b>80 ms</b><br>return + insert</div>
+  <div style="width:7.2%;background:#e5e7eb"><b>50 ms</b><br>spare</div>
+</div>
+<p class="small">Most of the audio is already recognised while the user is speaking, so only the tail is waited for. Every stage is timed on every dictation. If a user's last five dictations exceed 1 second, the indicator says the service is slow instead of leaving them guessing.</p>
+
+<div class="two">
+<div>
+<h2>What happens when something fails</h2>
+<table>
+<tr><th style="width:120px">Failure</th><th style="width:120px">How we notice</th><th>What the user gets</th></tr>
+<tr><td>Speech vendor slow or down</td><td>Error, or no partial text within 400 ms</td><td>Router switches to the second vendor inside the same dictation. Flag can pin either vendor.</td></tr>
+<tr><td>Cleanup model slow</td><td>No result in 250 ms</td><td>Rule-based cleanup of the raw text. The text still lands on time.</td></tr>
+<tr><td>Insert blocked by the app</td><td>Paste did not change the field</td><td>Text stays on the clipboard with a notice; one shortcut re-inserts it. The app is logged for the per-app table.</td></tr>
+<tr><td>Network drops mid-dictation</td><td>Socket closed</td><td>Audio is kept on the device, retried for 60 seconds, and can be retried from history. Nothing spoken is lost.</td></tr>
+<tr><td>Free allowance reached mid-dictation</td><td>Count passes the cap</td><td>The dictation completes and inserts. The upgrade screen follows.</td></tr>
+<tr><td>Microphone lost or silent</td><td>Level stays at zero while the key is held</td><td>Indicator says no audio and offers the built-in microphone.</td></tr>
+<tr><td>Bad release</td><td>Crash or error rate above threshold at 5% rollout</td><td>Rollout stops; one command rolls back.</td></tr>
+</table>
+
+<h2>Privacy boundaries</h2>
+<table>
+<tr><th style="width:150px">Question</th><th>Answer</th></tr>
+<tr><td>What do you hear?</td><td>Audio only while the key is held or hands-free is on. Discarded after transcription unless cloud storage is on.</td></tr>
+<tr><td>What do you read?</td><td>The app's name and a small amount of text around the cursor. Off switch per app. Never password fields. Never screenshots.</td></tr>
+<tr><td>What do you keep?</td><td>History on the device by default. Cloud history and audio only if switched on; audio is deleted after 14 days.</td></tr>
+<tr><td>Is it used for training?</td><td>Only with the user's agreement. The choice is shown at first run, pre-selected with one click to decline, and can be changed at any time. Team admins can lock it off for every seat.</td></tr>
+<tr><td>How is it proven?</td><td>An automated test dictates in no-retention mode and checks that zero bytes of content reached Postgres, object storage or logs. It runs on every release.</td></tr>
+</table>
+</div>
+
+<div>
+<h2>Cost of serving one heavy Pro user for a month (model, not measurement)</h2>
+<table>
+<tr><th>Line</th><th>Basis</th><th class="num">Low</th><th class="num">High</th></tr>
+<tr><td>Speech recognition</td><td>100 dictations a day (leader's reported average) x 12 seconds (assumption) x 22 days = 440 minutes. Low: $0.0025 a minute. High: $0.0077 a minute (list prices, mid-2026)</td><td class="num">$1.10</td><td class="num">$3.39</td></tr>
+<tr><td>Cleanup model</td><td>2,200 calls x 700 tokens in and 90 out, at $0.10 and $0.40 per million (assumption for a small hosted model)</td><td class="num">$0.23</td><td class="num">$0.23</td></tr>
+<tr><td>Command Mode</td><td>100 commands x 1,500 tokens in and 300 out, at $1 and $5 per million (assumption)</td><td class="num">$0.30</td><td class="num">$0.30</td></tr>
+<tr><td>Gateway, database, storage</td><td>Assumption</td><td class="num">$0.40</td><td class="num">$0.40</td></tr>
+<tr><td>Card fees</td><td>2.9% + $0.30 on $15</td><td class="num">$0.74</td><td class="num">$0.74</td></tr>
+<tr><td><b>Total</b></td><td></td><td class="num"><b>$2.77</b></td><td class="num"><b>$5.06</b></td></tr>
+<tr><td><b>Gross margin on $15</b></td><td></td><td class="num"><b>82%</b></td><td class="num"><b>66%</b></td></tr>
+</table>
+<p class="small">Reading: the speech vendor's price per minute decides the margin, which is why the router and our own test set exist. A free user at the full 2,000 words a week speaks about 58 minutes a month and costs $0.18 to $0.48. Every assumption here is replaced with measured numbers at gate 1.</p>
+
+<h2>Why these choices</h2>
+<table>
+<tr><th style="width:150px">Choice</th><th>Reason</th></tr>
+<tr><td>Buy speech recognition from two vendors</td><td>The leader used several bought recognisers for two years before training its own. Two vendors give failover and price leverage.</td></tr>
+<tr><td>Small native client, not a browser shell</td><td>The incumbent is reported at about 800 MB of memory. Footprint is a reason people leave.</td></tr>
+<tr><td>Paste with clipboard restore as the default insert</td><td>It works in nearly every app. Direct insertion is used only where the per-app table says it is reliable.</td></tr>
+<tr><td>Cloud processing only</td><td>Same as the leader. On-device speech is sized for later and reopened if privacy-led cancellations pass 10%.</td></tr>
+<tr><td>Edit detection on the device</td><td>The north-star metric needs to know whether text was edited, not what it said.</td></tr>
+<tr><td>Managed sign-in, hosted checkout</td><td>Nothing here differentiates us; a five-person team should not build it.</td></tr>
+</table>
+</div>
+</div>
+</div>
+</body></html>
